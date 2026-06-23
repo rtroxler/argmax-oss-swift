@@ -263,9 +263,50 @@ actor PyannoteDiarizerActor {
         Logging.debug(timings.debugDescription)
 
         diarizationResult.timings = timings
+        // Fieldnotes patch (fieldnotes/expose-speaker-centroids): retain a per-cluster
+        // voiceprint so callers can identify speakers across recordings.
+        diarizationResult.speakerCentroids = Self.computeCentroids(from: clusteringResult.speakerEmbeddings)
         progressObj.completedUnitCount = 100
         progressCallback?(progressObj)
         return diarizationResult
+    }
+
+    /// Fieldnotes patch (fieldnotes/expose-speaker-centroids): compute one voiceprint
+    /// per cluster as the L2-normalized mean of its members' embeddings. Prefers the
+    /// PLDA-projected embedding when present (built for cross-recording speaker
+    /// comparison); falls back to the raw embedding otherwise. Keyed by `clusterId`,
+    /// which equals the `speakerId` carried on the result's segments.
+    static func computeCentroids(from embeddings: [SpeakerEmbedding]) -> [Int: [Float]] {
+        guard !embeddings.isEmpty else { return [:] }
+        let usePLDA = embeddings.allSatisfy { $0.pldaEmbedding != nil }
+
+        var sums: [Int: [Float]] = [:]
+        var counts: [Int: Int] = [:]
+        for e in embeddings {
+            guard e.clusterId >= 0 else { continue }
+            let vec = usePLDA ? (e.pldaEmbedding ?? e.embedding) : e.embedding
+            guard !vec.isEmpty else { continue }
+            if var running = sums[e.clusterId] {
+                let n = min(running.count, vec.count)
+                for i in 0..<n { running[i] += vec[i] }
+                sums[e.clusterId] = running
+            } else {
+                sums[e.clusterId] = vec
+            }
+            counts[e.clusterId, default: 0] += 1
+        }
+
+        var centroids: [Int: [Float]] = [:]
+        for (clusterId, sum) in sums {
+            let n = Float(max(counts[clusterId] ?? 1, 1))
+            var mean = sum.map { $0 / n }
+            var norm: Float = 0
+            for v in mean { norm += v * v }
+            norm = norm.squareRoot()
+            if norm > 0 { mean = mean.map { $0 / norm } }
+            centroids[clusterId] = mean
+        }
+        return centroids
     }
 
     private func postProcess(speakerEmbeddings: [SpeakerEmbedding], originalLength: Int, useExclusiveReconciliation: Bool) -> DiarizationResult {

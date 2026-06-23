@@ -31,6 +31,16 @@ public struct DiarizationResult: Sendable {
     public private(set) var segments: [SpeakerSegment]
     public var timings: (any DiarizationTimings)?
 
+    /// Per-cluster speaker centroid (L2-normalized mean of the cluster's member
+    /// embeddings), keyed by cluster id — the same id carried on
+    /// `SpeakerSegment.speaker.speakerId`. Empty unless populated by a backend that
+    /// retains embeddings (Pyannote does). Intended for cross-recording speaker
+    /// identification: persist a centroid, then cosine-match future clusters against it.
+    ///
+    /// Fieldnotes patch (branch fieldnotes/expose-speaker-centroids off v1.0.0) — the
+    /// public API otherwise discards the embeddings the pipeline already computes.
+    public internal(set) var speakerCentroids: [Int: [Float]] = [:]
+
     /// Pyannote init: builds segments from binary speaker activity matrix
     init(binaryMatrix: [[Int]], diarizationFrameRate: Float) {
         self.binaryMatrix = binaryMatrix
